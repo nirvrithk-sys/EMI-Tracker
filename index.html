@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:search" content="EMI tracker app to view loan schedules, mark paid installments, see upcoming dues and set in-app reminders.">
+<title>EMI Tracker</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#1d1f24;--muted:#6b7280;--accent:#2563eb;--ok:#16a34a;--warn:#d97706;--line:#e5e7eb;
+padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1115;--card:#1a1d24;--text:#e8eaf0;--muted:#9aa3b2;--accent:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--line:#2a2f3a}}
+:root[data-theme="dark"]{--bg:#0f1115;--card:#1a1d24;--text:#e8eaf0;--muted:#9aa3b2;--accent:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--line:#2a2f3a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px;line-height:1.4}
+.wrap{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 12px}
+h2{font-size:16px;margin:0}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.stat,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.stat .l{color:var(--muted);font-size:12px}
+.stat .v{font-size:18px;font-weight:600;margin-top:2px}
+.card{margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.muted{color:var(--muted);font-size:13px}
+.bar{height:6px;background:var(--line);border-radius:4px;overflow:hidden;margin:8px 0}
+.bar>div{height:100%;background:var(--ok)}
+details summary{cursor:pointer;list-style:none;padding-top:8px}
+details summary::-webkit-details-marker{display:none}
+.inst{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--line);gap:8px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:8px;padding:6px 10px;cursor:pointer}
+button.paid{background:var(--ok);color:#fff;border-color:var(--ok)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--line)}
+.tag.ok{background:var(--ok);color:#fff}
+.tag.due{background:var(--warn);color:#fff}
+select,input{font:inherit;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+.form{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+.form .full{grid-column:1/-1}
+.form button{grid-column:1/-1;background:var(--accent);color:#fff;border-color:var(--accent)}
+.sec{margin:18px 0 8px;display:flex;justify-content:space-between;align-items:center}
+.due-item{display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>EMI Tracker</h1>
+
+  <div class="stats">
+    <div class="stat"><div class="l">Active loans</div><div class="v" id="sLoans">-</div></div>
+    <div class="stat"><div class="l">Total balance left</div><div class="v" id="sRemain">-</div></div>
+    <div class="stat"><div class="l">Due in reminder window</div><div class="v" id="sDue">-</div></div>
+    <div class="stat"><div class="l">Monthly EMI (approx)</div><div class="v" id="sMonthly">-</div></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <h2>Reminder</h2>
+      <select id="remindDays" style="width:auto" onchange="render()">
+        <option value="1">1 day before</option>
+        <option value="3" selected>3 days before</option>
+        <option value="7">7 days before</option>
+      </select>
+    </div>
+    <div id="dueList" class="muted" style="margin-top:8px"></div>
+  </div>
+
+  <div class="sec"><h2>Monthly EMI graph</h2></div>
+  <div id="chart"></div>
+
+  <div class="sec"><h2>Loans</h2><span class="muted" id="loanCount"></span></div>
+  <div id="loans"></div>
+
+  <div class="sec"><h2>Add a new EMI</h2></div>
+  <div class="card">
+    <div class="form">
+      <input id="nName" class="full" placeholder="Name (e.g. Phone, Bike)">
+      <input id="nMonthly" type="number" placeholder="Monthly EMI amount">
+      <input id="nMonths" type="number" placeholder="Number of months">
+      <input id="nStart" class="full" type="date">
+      <button onclick="addLoan()">Add EMI</button>
+    </div>
+    <p class="muted" style="margin:8px 0 0">New entries stay only while this page is open. Tell me when you want saving added.</p>
+  </div>
+</div>
+
+<script>
+const pad = n => String(n).padStart(2,"0");
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const I = (d, a, p=false) => ({date:d, amt:a, paid:p});
+const money = n => "₹" + Math.round(n).toLocaleString("en-IN");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const startOfToday = () => { const t = new Date(); t.setHours(0,0,0,0); return t; };
+const toDate = s => new Date(s + "T00:00:00");
+const fmtDate = s => toDate(s).toLocaleDateString("en-GB", {day:"2-digit", month:"short", year:"numeric"});
+
+function gen(start, n, amt, paidCount){
+  const [y,m,d] = start.split("-").map(Number);
+  return Array.from({length:n}, (_,i) => I(iso(new Date(y, m-1+i, d)), amt, i < paidCount));
+}
+
+let loans = [
+  {name:"VIDA SCOOTER", loan:148635, outstanding:141728, items: gen("2026-11-03", 36, 5146, 2)},
+  {name:"MPOCKET - 1", loan:15000, outstanding:14974, items:[
+    I("2026-11-28",1462,true), I("2026-12-31",1455), I("2027-01-31",1146), I("2027-02-28",1174),
+    I("2027-03-31",1202), I("2027-04-30",1231), I("2027-05-31",1261), I("2027-06-30",1291),
+    I("2027-07-31",1322), I("2027-08-31",1354), I("2027-09-30",1387), I("2027-10-31",1420)]},
+  {name:"MPOCKET - 2", loan:5000, outstanding:5309, items:[
+    I("2027-01-01",2136), I("2027-02-01",600), I("2027-03-01",600),
+    I("2027-04-01",600), I("2027-05-01",600), I("2027-06-01",600)]},
+  {name:"RING", loan:15800, outstanding:11479, items:[
+    I("2026-10-28",2868,true), I("2026-11-28",2868,true), I("2027-01-05",2868),
+    I("2027-02-05",2868), I("2027-03-05",2868), I("2027-04-05",2875)]},
+  {name:"REALME PHONE", loan:19270, outstanding:21901, items:[
+    I("2027-01-05",3196), I("2027-02-05",2343), I("2027-03-05",2343), I("2027-04-05",2343),
+    I("2027-05-05",2343), I("2027-06-05",2343), I("2027-07-05",2343), I("2027-08-05",2343),
+    I("2027-09-05",2304)]},
+  {name:"Money View", loan:15800, outstanding:12021, items:[
+    I("2026-10-28",2408,true), I("2026-11-28",2408,true), I("2027-01-05",2408),
+    I("2027-02-05",2408), I("2027-03-05",2408), I("2027-04-05",2408), I("2027-05-05",2389)]},
+  {name:"MPOCKET - Nived", loan:15000, outstanding:15296, items:[
+    I("2026-12-28",1414), I("2027-01-28",1140), I("2027-02-28",1163), I("2027-03-28",1186),
+    I("2027-04-28",1210), I("2027-05-28",1234), I("2027-06-28",1259), I("2027-07-28",1284),
+    I("2027-08-28",1310), I("2027-09-28",1336), I("2027-10-28",1363), I("2027-11-28",1397)]},
+  {name:"SNAP MINT", loan:1284, outstanding:1284, items:[
+    I("2027-01-03",642), I("2027-02-03",642)]}
+];
+
+const openSet = new Set();
+
+function toggleItem(li, ii){
+  loans[li].items[ii].paid = !loans[li].items[ii].paid;
+  render();
+}
+
+function render(){
+  const today = startOfToday();
+  const days = Number(document.getElementById("remindDays").value);
+  let totalRemain = 0, monthly = 0, dueList = [];
+
+  loans.forEach((l, li) => {
+    l.items.forEach((it, ii) => {
+      if (it.paid) return;
+      totalRemain += it.amt;
+      const diff = Math.round((toDate(it.date) - today) / 864e5);
+      if (diff >= 0 && diff <= days) dueList.push({li, ii, diff, loan:l.name, it});
+    });
+    const next = l.items.find(it => !it.paid);
+    if (next) monthly += next.amt;
+  });
+
+  const active = loans.filter(l => l.items.some(it => !it.paid)).length;
+  document.getElementById("sLoans").textContent = active;
+  document.getElementById("sRemain").textContent = money(totalRemain);
+  document.getElementById("sDue").textContent = dueList.length;
+  document.getElementById("sMonthly").textContent = money(monthly);
+  document.getElementById("loanCount").textContent = loans.length + " EMIs";
+  drawChart();
+
+  dueList.sort((a,b) => a.diff - b.diff);
+  document.getElementById("dueList").innerHTML = dueList.length
+    ? dueList.map(d => `<div class="due-item"><span>${esc(d.loan)}</span><span>${money(d.it.amt)} · ${d.diff === 0 ? "today" : "in " + d.diff + " day(s)"}</span></div>`).join("")
+    : `No EMI due in the next ${days} day(s).`;
+
+  document.getElementById("loans").innerHTML = loans.map((l, li) => {
+    const total = l.items.length;
+    const paid = l.items.filter(it => it.paid).length;
+    const remain = l.items.filter(it => !it.paid).reduce((s,it) => s + it.amt, 0);
+    const next = l.items.find(it => !it.paid);
+    const pct = total ? Math.round(paid / total * 100) : 0;
+    const nextTxt = next
+      ? `Next: ${money(next.amt)} on ${fmtDate(next.date)}`
+      : "Completed";
+    const rows = l.items.map((it, ii) => `
+      <div class="inst">
+        <div>
+          <div>${fmtDate(it.date)}</div>
+          <div class="muted">${money(it.amt)}</div>
+        </div>
+        <div>
+          ${it.paid
+            ? `<span class="tag ok">Paid</span> <button onclick="toggleItem(${li},${ii})">Undo</button>`
+            : `<button onclick="toggleItem(${li},${ii})">Mark paid</button>`}
+        </div>
+      </div>`).join("");
+    return `
+    <div class="card">
+      <details ${openSet.has(li) ? "open" : ""} ontoggle="openSet[this.open?'add':'delete'](${li})">
+        <summary>
+          <div class="row">
+            <h2>${esc(l.name)}</h2>
+            <span class="tag">${paid}/${total} paid</span>
+          </div>
+          <div class="muted">Loan ${money(l.loan)} · Outstanding ${money(l.outstanding)}</div>
+          <div class="bar"><div style="width:${pct}%"></div></div>
+          <div class="row muted"><span>${nextTxt}</span><span>Left: ${money(remain)}</span></div>
+        </summary>
+        <div style="margin-top:8px">${rows}</div>
+      </details>
+    </div>`;
+  }).join("");
+}
+
+function drawChart(){
+  const map = {};
+  loans.forEach(l => l.items.forEach(it => {
+    const k = it.date.slice(0,7);
+    map[k] = map[k] || {paid:0, due:0};
+    map[k][it.paid ? "paid" : "due"] += it.amt;
+  }));
+  const keys = Object.keys(map).sort();
+  if (!keys.length) return;
+  const [sy, sm] = keys[0].split("-").map(Number);
+  const [ey, em] = keys[keys.length-1].split("-").map(Number);
+  const months = [];
+  for (let y = sy, m = sm; y < ey || (y === ey && m <= em); ) {
+    months.push(y + "-" + pad(m));
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  const totals = months.map(k => (map[k] ? map[k].paid + map[k].due : 0));
+  const max = Math.max(...totals, 1);
+  const bw = 30, gap = 10, H = 160;
+  const W = months.length * (bw + gap) + 10;
+  let svg = "";
+  months.forEach((k, i) => {
+    const v = map[k] || {paid:0, due:0};
+    const x = 5 + i * (bw + gap);
+    const hDue = v.due / max * (H - 30);
+    const hPaid = v.paid / max * (H - 30);
+    const yDue = H - hDue;
+    const yPaid = yDue - hPaid;
+    svg += `<rect x="${x}" y="${yDue}" width="${bw}" height="${hDue}" fill="#60a5fa" rx="3"><title>${k}: ${money(v.due)} upcoming</title></rect>`;
+    svg += `<rect x="${x}" y="${yPaid}" width="${bw}" height="${hPaid}" fill="#4ade80" rx="3"><title>${k}: ${money(v.paid)} paid</title></rect>`;
+    const [y, m] = k.split("-").map(Number);
+    const label = new Date(y, m-1, 1).toLocaleString("en-GB", {month:"short"});
+    svg += `<text x="${x + bw/2}" y="${H + 14}" font-size="10" text-anchor="middle" fill="currentColor">${label}</text>`;
+    if (m === 1 || i === 0) svg += `<text x="${x + bw/2}" y="${H + 26}" font-size="9" text-anchor="middle" fill="currentColor">${y}</text>`;
+    if (totals[i]) svg += `<text x="${x + bw/2}" y="${yPaid - 4}" font-size="9" text-anchor="middle" fill="currentColor">${Math.round(totals[i]/1000*10)/10}k</text>`;
+  });
+  document.getElementById("chart").innerHTML = `<div class="card"><div class="row"><h2>Per month total</h2><span class="muted"><span style="color:#4ade80">■</span> Paid <span style="color:#60a5fa">■</span> Upcoming</span></div><div style="overflow-x:auto;margin-top:8px"><svg width="${W}" height="${H + 30}" style="display:block">${svg}</svg></div><div class="muted" style="margin-top:6px">Scroll sideways to see all months. Bars show the total EMI due in that month across all loans.</div></div>`;
+}
+
+function addLoan(){
+  const name = document.getElementById("nName").value.trim();
+  const monthly = Number(document.getElementById("nMonthly").value);
+  const months = Number(document.getElementById("nMonths").value);
+  const start = document.getElementById("nStart").value;
+  if (!name || !monthly || !months || !start) { alert("Name, amount, months and start date ഇടുക"); return; }
+  const items = gen(start, months, monthly, 0);
+  loans.push({name, loan: monthly * months, outstanding: monthly * months, items});
+  ["nName","nMonthly","nMonths","nStart"].forEach(id => document.getElementById(id).value = "");
+  render();
+}
+
+render();
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
+</body>
+</html>
